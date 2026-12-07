@@ -1,0 +1,236 @@
+---
+title: "Fourth-Down Aggressiveness in the NFL"
+author: "Ashwin Subramaniam"
+date: "2026-11-13"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE)
+
+library(tidyverse)
+library(lubridate)
+library(knitr)
+```
+
+```{r download, eval=FALSE}
+library(nflreadr)
+play_by_play = load_pbp(2015:2025)
+fourth_down_plays = filter(play_by_play, down == 4, qb_kneel == 0, play_type != "no_play")
+fourth_down_plays = select(fourth_down_plays, game_date, game_seconds_remaining, play_type, ydstogo, yardline_100, score_differential, season, qtr)
+write_csv(fourth_down_plays, "fourth_down_plays.csv")
+```
+
+```{r clean, include=FALSE}
+fourth_down_plays = read_csv("fourth_down_plays.csv")
+
+fourth_down_plays = mutate(fourth_down_plays, minutes_left = game_seconds_remaining/60, decision = case_when(play_type %in% c("run", "pass") ~ "Go for it", play_type == "punt" ~ "Punt", play_type == "field_goal" ~ "Field goal"))
+fourth_down_plays = mutate(fourth_down_plays, decision = factor(decision, levels = c("Go for it", "Field goal", "Punt")), qtr = factor(qtr))
+
+fourth_down_plays = mutate(fourth_down_plays, game_date = ymd(game_date), month = month(game_date, label = TRUE))
+fourth_down_plays = mutate(fourth_down_plays, month = factor(month, levels = c("Sep", "Oct", "Nov", "Dec", "Jan", "Feb")))
+
+go_rate = function(data, group, min_plays = 0) {
+  data = group_by(data, {{ group }})
+  data = summarize(data, go_rate = mean(decision == "Go for it") * 100, plays = n())
+  if (min_plays > 0) {
+    data = filter(data, plays >= min_plays)
+  }
+  data
+}
+```
+
+## 1. Introduction
+
+On every fourth down in an NFL game, a team faces an important choice: go for it, kick a field goal, or punt. This report investigates the factors that affect that decision and whether NFL teams have become more aggressive on fourth down over time. Using every fourth-down play from the 2015 through 2025 seasons, I examine how the decision to go for it depends on yards to go, field position, the score, time remaining, the season, and the month of the season.
+
+I chose this topic because I love football and am a huge Patriots fan. Fourth-down strategy is one of the biggest ways data analytics has changed football. During games, TV broadcasts often use probabilities from statistical models to discuss fourth-down calls (Costa, 2021), and the NFL publishes an analytics-based fourth-down decision guide (Next Gen Stats Analytics Team, 2021). Many analysts have argued for years that coaches should be more aggressive on fourth down, and teams have begun adopting these strategies. I wanted to explore this trend with the available data.
+
+The data comes from the [nflfastR project](https://www.nflfastr.com/), created by Sebastian Carl and Ben Baldwin, and was retrieved from the [nflverse data repository](https://github.com/nflverse/nflverse-data/releases/tag/pbp). Every play in every NFL game is recorded by the league's official game statisticians and published through NFL.com. The nflfastR project collects these official records and cleans them into one row per play, with variables such as the down, distance, field position, teams, score, play type, and result. This data is available for every season since 1999.
+
+![](https://commons.wikimedia.org/wiki/Special:FilePath/Lions_offense_huddle_%2850610372068%29.jpg?width=800)
+
+*The Detroit Lions offense in a huddle against the Washington Football Team, November 15, 2020. Photo by All-Pro Reels, via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Lions_offense_huddle_%2850610372068%29.jpg), licensed under [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0).*
+
+## 2. Data Preparation
+
+The data was downloaded from the nflverse data repository using the `load_pbp()` function from the nflreadr package, which loads the play-by-play data produced by the nflfastR project. I loaded every play from the 2015 through 2025 NFL seasons, which contains around 50,000 plays per season and over 370 variables per play. To keep only real fourth-down decisions, I filtered the data to plays on fourth down and removed quarterback kneel-downs and plays that were wiped out by a penalty (labeled "no_play" in the data), since neither reflects a team's choice to go for it, kick, or punt. I kept only the variables needed for my analysis and saved the result as a CSV file, which the report reads.
+
+After importing the CSV file, I created several new variables. `decision` combines the original play types into the three fourth-down choices: "Go for it" (runs and passes), "Field goal," and "Punt." `minutes_left` converts the time remaining in the game from seconds to minutes. I converted `decision` and the quarter into factors so R treats them as categories, and I parsed the game date to extract the month. I ordered the months by the NFL calendar (September to February) rather than January to December for my graph. For the graph of time remaining and score, I grouped the score differential into "Trailing," "Tied," and "Leading" and grouped minutes left into 5-minute intervals. I also removed overtime plays, since the game clock resets in overtime.
+
+I faced a few challenges while preparing the data. First, the full play-by-play data is very large, so downloading it every time the report was knit was slow. However, saving the filtered data as a CSV file solved this problem as reading CSV files is much quicker. Additionally, I had to learn how to force R to treat different variables as categories. I eventually learned using the factor function solves this issue. Finally, some situations, like fourth-and-43, occurred only a handful of times and produced misleading go-for-it rates. I addressed this problem by removing groups with fewer than 100 plays when graphing yards to go.
+
+There were no missing (NA) values in any of the variables I analyzed, so no plays had to be removed for missing data. The final dataset contains `r nrow(fourth_down_plays)` fourth-down plays.
+
+## 3. Variable Descriptions
+
+```{r variable-table}
+var_table = data.frame(Variable = c("decision", "ydstogo", "yardline_100", "score_differential", "minutes_left", "season", "month"), Type = c("Categorical", "Numeric", "Numeric", "Numeric", "Numeric", "Numeric", "Categorical"), Description = c("Decision on fourth down: Go for it, Field goal, or Punt", "Yards needed to gain a first down", "Distance in yards from the opponent's end zone", "Offense's score minus the defense's score", "Minutes left in the game", "NFL season (2015-2025)", "Month the game was played (September to February)"))
+kable(var_table, caption = "Variables Analyzed")
+```
+
+## 4. Univariate Analyses
+
+### Fourth-Down Decisions
+
+```{r decision-bar}
+ggplot(fourth_down_plays) + geom_bar(aes(x = decision), fill = "darkblue") + labs(title = "4th Down Decisions from 2015-2025", x = "4th Down Decision", y = "Number of Plays")
+```
+
+Punting was the most common fourth-down decision, making up `r round(mean(fourth_down_plays$decision == "Punt") * 100, 1)`% of the `r nrow(fourth_down_plays)` fourth-down plays. Teams attempted a field goal on `r round(mean(fourth_down_plays$decision == "Field goal") * 100, 1)`% of fourth downs and went for it on only `r round(mean(fourth_down_plays$decision == "Go for it") * 100, 1)`%. Despite the recent push toward aggressive play-calling, going for it remains the least common choice.
+
+### Yards to Go
+
+```{r ydstogo-hist}
+ggplot(fourth_down_plays) + geom_histogram(aes(x = ydstogo), fill = "darkblue", binwidth = 1) + labs(title = "Yards to Go on 4th Downs from 2015-2025", x = "Yards to Go", y = "Number of Plays")
+```
+
+The distribution of yards to go is skewed right. Most fourth downs are short, with a long tail extending past 40 yards. The most common situation by far is fourth-and-1, which occurred on `r sum(fourth_down_plays$ydstogo == 1)` plays. There is also a noticeable spike at fourth-and-10, which happens when an offense gains no yards on its first three downs after a first-and-10. The median yards to go is `r median(fourth_down_plays$ydstogo)` yards, with an IQR of `r IQR(fourth_down_plays$ydstogo)` yards. The mean of `r round(mean(fourth_down_plays$ydstogo), 1)` yards is higher than the median because the distribution is skewed right.
+
+### Field Position
+
+```{r yardline-hist}
+ggplot(fourth_down_plays) + geom_histogram(aes(x = yardline_100), fill = "darkblue", binwidth = 5) + labs(title = "Field Position on 4th Downs from 2015-2025", x = "Distance from Opponent's End Zone (yards)", y = "Number of Plays")
+```
+
+Field position on fourth down is skewed left. The distribution peaks around 70 yards from the opponent's end zone, which is near the offense's own 30-yard line. It has a longer tail stretching toward the opponent's goal line, since many drives stop early in the offense's own territory, where teams usually punt. The median distance from the opponent's end zone was `r median(fourth_down_plays$yardline_100)` yards, with an IQR of `r IQR(fourth_down_plays$yardline_100)` yards. The mean of `r round(mean(fourth_down_plays$yardline_100), 1)` yards is slightly lower than the median because the distribution is skewed left.
+
+### Score Differential
+
+```{r score-hist}
+ggplot(fourth_down_plays) + geom_histogram(aes(x = score_differential), fill = "darkblue", binwidth = 3) + labs(title = "Score Differential on 4th Downs from 2015-2025", x = "Score Differential (Offense - Defense)", y = "Number of Plays")
+```
+
+Score differential is roughly symmetric, centered at zero, and has a sharp peak at tie games. This peak includes fourth downs early in a game before either team has scored. The tails thin out evenly on both sides, so fourth downs are about as likely to happen when the offense is winning as when it is losing, and most fourth downs happen in close games. The mean score differential was `r round(mean(fourth_down_plays$score_differential), 1)` points, with a standard deviation of `r round(sd(fourth_down_plays$score_differential), 1)` points.
+
+## 5. Multivariate Analyses
+
+### Go-For-It Rate by Season
+
+```{r season-graph}
+season_go_rate = go_rate(fourth_down_plays, season)
+
+ggplot(season_go_rate) + geom_line(aes(x = season, y = go_rate), col = "red") + geom_point(aes(x = season, y = go_rate), col = "red") + scale_x_continuous(breaks = 2015:2025) + labs(title = "NFL Teams Are Going For It More Often on Fourth Down", x = "Season", y = "Go-For-It Rate (%)")
+
+rate_2015 = round(season_go_rate$go_rate[season_go_rate$season == 2015], 1)
+rate_2021 = round(season_go_rate$go_rate[season_go_rate$season == 2021], 1)
+rate_2022 = round(season_go_rate$go_rate[season_go_rate$season == 2022], 1)
+rate_2025 = round(season_go_rate$go_rate[season_go_rate$season == 2025], 1)
+season_cor = round(cor(season_go_rate$season, season_go_rate$go_rate), 2)
+```
+
+NFL teams have become much more aggressive on fourth down over the past decade. The go-for-it rate stayed nearly flat from 2015 to 2017, at about `r rate_2015`%, then rose sharply from 2018 to 2021, reaching `r rate_2021`%. After a dip to `r rate_2022`% in 2022, the rate climbed again each season, reaching a high of `r rate_2025`% in 2025. That means teams went for it about `r round(rate_2025 / rate_2015, 1)` times as often in 2025 as in 2015. The correlation between season and go-for-it rate is `r season_cor`, showing a strong positive relationship. The rise beginning in 2018 coincides with the growing use of analytics in the NFL, as analysts have argued that going for it on fourth down is often the better decision.
+
+### Go-For-It Rate by Yards to Go
+
+```{r ydstogo-graph}
+yards_to_go_rate = go_rate(fourth_down_plays, ydstogo, min_plays = 100)
+
+ggplot(yards_to_go_rate) + geom_line(aes(x = ydstogo, y = go_rate), col = "red") + geom_point(aes(x = ydstogo, y = go_rate), col = "red") + scale_x_continuous(breaks = seq(0, 30, by = 5)) + labs(title = "NFL Teams Rarely Go For It Beyond a Few Yards", x = "Yards to Go", y = "Go-For-It Rate (%)")
+```
+
+The go-for-it rate falls sharply as the distance to a first down increases. Teams went for it on `r round(yards_to_go_rate$go_rate[yards_to_go_rate$ydstogo == 1], 1)`% of fourth-and-1 plays, but only `r round(yards_to_go_rate$go_rate[yards_to_go_rate$ydstogo == 5], 1)`% of fourth-and-5 plays. Beyond about 7 yards, the rate levels off below 10%. To keep the rates reliable, this graph includes only distances with at least 100 fourth-down plays. Rarer distances were removed because a small number of plays can produce misleading rates (for example, a single attempt on fourth-and-43 produced a 100% go-for-it rate).
+
+### Go-For-It Rate by Field Position
+
+```{r yardline-graph}
+yardline_rate = go_rate(fourth_down_plays, yardline_100)
+
+ggplot(yardline_rate) + geom_line(aes(x = yardline_100, y = go_rate), col = "red") + geom_point(aes(x = yardline_100, y = go_rate), col = "red") + scale_x_continuous(breaks = seq(0, 100, by = 10)) + labs(title = "Go-For-It Rate Peaks at the Goal Line and in 'No Man's Land'", x = "Distance from Opponent's End Zone (yards)", y = "Go-For-It Rate (%)")
+
+rate_goal_line = round(yardline_rate$go_rate[yardline_rate$yardline_100 == 1], 1)
+rate_red_zone = round(mean(fourth_down_plays$decision[fourth_down_plays$yardline_100 >= 2 & fourth_down_plays$yardline_100 <= 20] == "Go for it") * 100, 1)
+rate_no_mans = round(mean(fourth_down_plays$decision[fourth_down_plays$yardline_100 >= 33 & fourth_down_plays$yardline_100 <= 45] == "Go for it") * 100, 1)
+rate_own_half = round(mean(fourth_down_plays$decision[fourth_down_plays$yardline_100 > 50] == "Go for it") * 100, 1)
+```
+
+Field position has a strong but non-linear relationship with the decision to go for it. The first peak occurs at the opponent's 1-yard line, where teams went for it on `r rate_goal_line`% of fourth downs, since a touchdown is only a yard away. The rate drops to `r rate_red_zone`% in the rest of the red zone (2 to 20 yards from the end zone), where an easy field goal is available. A second peak appears between the opponent's 33- and 45-yard lines, an area often called "no man's land," where teams went for it `r rate_no_mans`% of the time. From this range, a field goal would be 50 yards or more, which is a risky kick, but the offense is too close to the end zone to pin the opponent deep with a punt. In the offense's own half of the field, teams went for it only `r rate_own_half`% of the time, since a failed attempt would give the opponent good field position.
+
+### Go-For-It Rate by Time Remaining and Score
+
+```{r time-score-graph}
+time_score_plays = filter(fourth_down_plays, qtr != "5")
+
+time_score_plays = mutate(time_score_plays, score_situation = case_when(score_differential < 0 ~ "Trailing", score_differential == 0 ~ "Tied", score_differential > 0 ~ "Leading"), minutes_bin = floor(minutes_left / 5) * 5)
+time_score_plays = mutate(time_score_plays, score_situation = factor(score_situation, levels = c("Trailing", "Tied", "Leading")))
+
+time_score_rate = group_by(time_score_plays, minutes_bin, score_situation)
+time_score_rate = summarize(time_score_rate, go_rate = mean(decision == "Go for it") * 100)
+
+ggplot(time_score_rate) + geom_line(aes(x = minutes_bin, y = go_rate, col = score_situation)) + geom_point(aes(x = minutes_bin, y = go_rate, col = score_situation)) + scale_x_reverse(breaks = seq(0, 55, by = 5)) + labs(title = "Trailing Teams Go For It Far More Often Late in Games", x = "Minutes Left in the Game (5-minute intervals)", y = "Go-For-It Rate (%)", col = "Score Situation")
+
+late_trailing = round(time_score_rate$go_rate[time_score_rate$minutes_bin == 0 & time_score_rate$score_situation == "Trailing"], 1)
+late_leading = round(time_score_rate$go_rate[time_score_rate$minutes_bin == 0 & time_score_rate$score_situation == "Leading"], 1)
+late_tied = round(time_score_rate$go_rate[time_score_rate$minutes_bin == 0 & time_score_rate$score_situation == "Tied"], 1)
+mid_trailing = round(time_score_rate$go_rate[time_score_rate$minutes_bin == 25 & time_score_rate$score_situation == "Trailing"], 1)
+```
+
+For most of the game, the score has little effect on fourth-down decisions. Through the first half, trailing, tied, and leading teams all went for it on roughly 5% to 15% of fourth downs. However, an important change occurs in the second half. The go-for-it rate for trailing teams climbs steadily, from `r mid_trailing`% at the start of the second half to `r late_trailing`% in the final five minutes of regulation. In those same final five minutes, leading teams went for it only `r late_leading`% of the time and tied teams `r late_tied`% of the time. Trailing teams become far more aggressive as time runs out because they need to score, and a punt gives the ball back with less time to catch up, greatly reducing their chances of winning. Leading and tied teams have no such pressure, so their rates stay low and steady throughout the game.
+
+### Go-For-It Rate by Month
+
+```{r month-graph}
+month_rate = go_rate(fourth_down_plays, month)
+
+ggplot(month_rate) + geom_col(aes(x = month, y = go_rate), fill = "red") + labs(title = "Go-For-It Rate by Month of the NFL Season", x = "Month", y = "Go-For-It Rate (%)")
+
+rate_sep = round(month_rate$go_rate[month_rate$month == "Sep"], 1)
+rate_dec = round(month_rate$go_rate[month_rate$month == "Dec"], 1)
+rate_jan = round(month_rate$go_rate[month_rate$month == "Jan"], 1)
+rate_feb = round(month_rate$go_rate[month_rate$month == "Feb"], 1)
+plays_feb = month_rate$plays[month_rate$month == "Feb"]
+```
+
+Teams become gradually more aggressive as the season goes on. The go-for-it rate rises from `r rate_sep`% in September to `r rate_dec`% in December, and peaks at `r rate_jan`% in January, when the final regular-season games and most playoff games are played. With playoff spots and elimination on the line, teams appear more willing to take risks to keep drives alive and increase their chances of winning. The rate drops to `r rate_feb`% in February. However, February includes only the Super Bowl, so this rate is based on just `r plays_feb` plays and is less reliable than the other months because of its smaller sample size.
+
+## 6. Reproducibility
+
+To make this report fully reproducible, I separated downloading the data from analyzing it. The original data was downloaded once from the nflverse data repository using the `load_pbp()` function from the nflreadr package. After being downloaded, the data was filtered to fourth-down plays and saved as a CSV file called `fourth_down_plays.csv`. The code for this download is included in the R Markdown file. However, it is set not to run when knitting, so anyone can see exactly how the data was obtained without needing to re-download it. The report reads the saved CSV file, which is submitted alongside the .Rmd file. This means the report produces the same results every time, even if the nflverse data is later updated or corrected, since it relies solely on the downloaded CSV file.
+
+To knit this report, place `fourth_down_plays.csv` in the same folder as the .Rmd file. I did not set a working directory with a file path from my own computer, since R Markdown automatically reads files from the folder the .Rmd file is saved in. All data cleaning, variable creation, and calculations are done in code chunks, and all statistics in the text are calculated with in-line code rather than typed by hand. To check reproducibility, I copied the .Rmd file and the CSV file into a new, empty folder and confirmed that the report knit without errors.
+
+## 7. Choice Elements
+
+I included the following five choice elements in my report:
+
+1. **In-line code:** All statistics in the Univariate and Multivariate Analyses sections, such as the number of observations, percentages, medians, means, standard deviations, and the correlation between season and go-for-it rate, are calculated with more than 5 in-line code expressions instead of being typed by hand.
+
+2. **New variables:** I created several new variables in the Data Preparation step. `decision` combines the original play types into the three fourth-down choices (runs and passes both count as "Go for it"), and `minutes_left` converts the time remaining from seconds to minutes. I also created `score_situation` (Trailing, Tied, or Leading) and `minutes_bin` (5-minute intervals) for the graph of go-for-it rate by time remaining and score.
+
+3. **Date parsing:** I parsed the `game_date` variable into a date format with `ymd()` and extracted the month with `month()`, then ordered the months by the NFL calendar (September to February). This is used in the graph of go-for-it rate by month in the Multivariate Analyses section.
+
+4. **User-written function:** I wrote a function called `go_rate()` with three arguments (the dataset, a grouping variable, and a minimum number of plays) that calculates the go-for-it rate for each value of the grouping variable. I reused this function in four multivariate graphs: go-for-it rate by season, yards to go, field position, and month.
+
+5. **If statement:** Inside `go_rate()`, an if statement removes groups with fewer plays than the `min_plays` argument when a minimum is given. I used this in the yards-to-go graph to remove distances with fewer than 100 plays, which produced unreliable rates (such as a 100% rate from a single attempt on fourth-and-43) since the sample size was too small. The function is able to calculate the go_rate while removing these smaller sample size measurements.
+
+## 8. Conclusion and Reflection
+
+This analysis found that NFL teams have become much more aggressive on fourth down. The go-for-it rate rose from `r rate_2015`% in 2015 to `r rate_2025`% in 2025, with the sharpest increase between 2018 and 2021. The decision to go for it depends strongly on the game situation. Teams are far more likely to go for it when only a yard or two is needed, and the rate falls below 10% beyond about 7 yards. Field position also plays an important role. Teams go for it most often at the opponent's 1-yard line (`r rate_goal_line`%) and in "no man's land" between the opponent's 33- and 45-yard lines (`r rate_no_mans`%), where neither a field goal nor a punt is a highly favorable option. The score differential and clock affect fourth-down rates only in certain situations. For most of the game, the score has little effect, but in the final five minutes, trailing teams went for it `r late_trailing`% of the time, compared to only `r late_leading`% for leading teams. Teams also become slightly more aggressive as the season goes on, peaking in January, when playoff spots are decided.
+
+I faced several challenges during this project. The full play-by-play dataset was very large, so I saved a filtered CSV file to make knitting faster and keep the report reproducible. I also had to think carefully about which plays counted as real decisions, such as removing kneel-downs and penalty-erased plays, and about how to handle situations with very few plays, like fourth-and-43, which I addressed by adding a minimum number of plays to my function. Other challenges were more technical, such as ordering the months by the NFL season instead of the calendar year and removing overtime plays because the game clock resets in overtime. I worked through these by testing my code repeatedly, checking each graph for results that did not make sense, and using R's help documentation.
+
+My background as a football fan, and especially as a Patriots fan, shaped how I approached this data. Because I have learned a lot about fourth-down strategy from watching many games, I knew which variables were likely to matter and could explain patterns such as the two peaks in the field position graph at the goal line and in "no man's land." However, this background could also introduce bias, since I went into the analysis expecting to find that teams had become more aggressive and that trailing teams take more risks late in games. As a Patriots fan, I often felt that New England was too conservative on fourth down under Bill Belichick in the late 2010s and early 2020s, and I remember being frustrated during multiple games when the Patriots punted or kicked instead of going for it, especially in their opponent's territory. This impression may have influenced my expectations, although this project did not analyze individual teams, so I did not test whether the Patriots were actually more conservative than other teams.
+
+Someone with a different background might have analyzed this data differently. A person without football knowledge might not have known to remove kneel-downs and plays taken away by penalties, or to separate overtime from regulation. A statistician might have built a model, such as a logistic regression, to measure the effect of each variable while controlling for the others, while my graphs look at only one or two factors at a time. A coach or analyst might have focused on whether teams made the right decisions by comparing go-for-it rates to conversion success, which this project did not examine.
+
+## 9. References
+
+All-Pro Reels. (2020). *Lions offense huddle* [Photograph]. Wikimedia Commons. https://commons.wikimedia.org/wiki/File:Lions_offense_huddle_(50610372068).jpg. Licensed under CC BY-SA 2.0.
+
+Carl, S., & Baldwin, B. (2026). *nflfastR: Functions to efficiently access NFL play by play data* (Version 5.2.0) [R package]. https://www.nflfastr.com/
+
+Costa, B. (2021, September 22). Go for it? New decision data makes NFL Next Gen Stats a growing part of the live game broadcast. *Sports Video Group*. https://www.sportsvideo.org/2021/09/22/go-for-it-new-decision-data-makes-nfl-next-gen-stats-a-growing-part-of-live-broadcast
+
+Grolemund, G., & Wickham, H. (2011). Dates and times made easy with lubridate. *Journal of Statistical Software, 40*(3), 1–25. https://doi.org/10.18637/jss.v040.i03
+
+Ho, T., & Carl, S. (2025). *nflreadr: Download 'nflverse' data* [R package]. https://nflreadr.nflverse.com/
+
+Next Gen Stats Analytics Team. (2021). Introducing the Next Gen Stats Decision Guide: A new analytics tool for fourth down, two-point conversions. *NFL.com*. https://www.nfl.com/news/introducing-the-next-gen-stats-decision-guide-a-new-analytics-tool-for-fourth-do
+
+nflverse. (2026). *nflverse-data: Play-by-play data* [Data set]. GitHub. https://github.com/nflverse/nflverse-data/releases/tag/pbp
+
+R Core Team. (2025). *R: A language and environment for statistical computing*. R Foundation for Statistical Computing. https://www.R-project.org/
+
+Wickham, H., Averick, M., Bryan, J., Chang, W., McGowan, L. D., François, R., Grolemund, G., Hayes, A., Henry, L., Hester, J., Kuhn, M., Pedersen, T. L., Miller, E., Bache, S. M., Müller, K., Ooms, J., Robinson, D., Seidel, D. P., Spinu, V., … Yutani, H. (2019). Welcome to the tidyverse. *Journal of Open Source Software, 4*(43), 1686. https://doi.org/10.21105/joss.01686
+
+Xie, Y. (2025). *knitr: A general-purpose package for dynamic report generation in R* [R package]. https://yihui.org/knitr/
