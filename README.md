@@ -2,6 +2,8 @@
 
 **Live app:** https://ashwinsubramaniam30.shinyapps.io/fourthdown/
 
+<img width="1470" height="714" alt="Screenshot 2026-12-06 at 7 30 07 PM" src="https://github.com/user-attachments/assets/1e417e02-6c8a-47ad-84f6-0753602b5d67" />
+
 An interactive R Shiny app for exploring every NFL fourth-down play from the 2015 through 2025 seasons (43,372 plays). On fourth down, a team has three choices: go for it, kick a field goal, or punt. This app lets you see how those situations and decisions have changed over time and across game situations.
 
 ## Key findings
